@@ -12,10 +12,13 @@
 (define-constant ERR_INVALID_RECIPIENT (err u110))
 (define-constant ERR_INVALID_EXPIRY (err u111))
 (define-constant ERR_TRANSFER_ALREADY_ACCEPTED (err u112))
+(define-constant ERR_INVALID_OPERATION_TYPE (err u113))
+(define-constant ERR_AUDIT_NOT_FOUND (err u114))
 
 (define-data-var next-vault-id uint u1)
 (define-data-var contract-paused bool false)
 (define-data-var next-transfer-id uint u1)
+(define-data-var next-audit-id uint u1)
 
 (define-map vaults
   { vault-id: uint }
@@ -60,6 +63,34 @@
 (define-map user-transfer-history
   { user: principal, transfer-id: uint }
   { incoming: bool }
+)
+
+;; Audit trail system for comprehensive operation tracking
+(define-map audit-logs
+  { audit-id: uint }
+  {
+    vault-id: uint,
+    user: principal,
+    operation: (string-ascii 32),
+    timestamp: uint,
+    block-height: uint,
+    metadata: (optional (string-ascii 256))
+  }
+)
+
+(define-map vault-audit-index
+  { vault-id: uint, audit-id: uint }
+  { exists: bool }
+)
+
+(define-map user-audit-index
+  { user: principal, audit-id: uint }
+  { exists: bool }
+)
+
+(define-map operation-audit-index
+  { operation: (string-ascii 32), audit-id: uint }
+  { exists: bool }
 )
 
 (define-read-only (get-vault (vault-id uint))
@@ -135,6 +166,38 @@
   )
 )
 
+;; Audit trail read-only functions
+(define-read-only (get-audit-entry (audit-id uint))
+  (map-get? audit-logs { audit-id: audit-id })
+)
+
+(define-read-only (get-vault-audit-count (vault-id uint))
+  (fold count-vault-audits
+    (list u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20
+          u21 u22 u23 u24 u25 u26 u27 u28 u29 u30 u31 u32 u33 u34 u35 u36 u37 u38 u39 u40
+          u41 u42 u43 u44 u45 u46 u47 u48 u49 u50)
+    { vault-id: vault-id, count: u0 }
+  )
+)
+
+(define-read-only (get-user-audit-count (user principal))
+  (fold count-user-audits
+    (list u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20
+          u21 u22 u23 u24 u25 u26 u27 u28 u29 u30 u31 u32 u33 u34 u35 u36 u37 u38 u39 u40
+          u41 u42 u43 u44 u45 u46 u47 u48 u49 u50)
+    { user: user, count: u0 }
+  )
+)
+
+(define-read-only (get-operation-audit-count (operation (string-ascii 32)))
+  (fold count-operation-audits
+    (list u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20
+          u21 u22 u23 u24 u25 u26 u27 u28 u29 u30 u31 u32 u33 u34 u35 u36 u37 u38 u39 u40
+          u41 u42 u43 u44 u45 u46 u47 u48 u49 u50)
+    { operation: operation, count: u0 }
+  )
+)
+
 (define-public (create-vault 
   (encrypted-data (string-ascii 2048))
   (reveal-delay uint)
@@ -167,6 +230,8 @@
     )
     
     (var-set next-vault-id (+ vault-id u1))
+    ;; Log vault creation in audit trail
+    (unwrap-panic (log-audit-entry vault-id tx-sender "vault-created" (some title)))
     (ok vault-id)
   )
 )
@@ -188,6 +253,8 @@
       })
     )
     
+    ;; Log vault reveal in audit trail
+    (unwrap-panic (log-audit-entry vault-id tx-sender "vault-revealed" none))
     (ok true)
   )
 )
@@ -204,6 +271,9 @@
       { granted: true }
     )
     
+    ;; Log access grant in audit trail
+    (unwrap-panic (log-audit-entry vault-id tx-sender "access-granted" 
+                   (some "access granted to user")))
     (ok true)
   )
 )
@@ -216,6 +286,9 @@
     (asserts! (not (var-get contract-paused)) ERR_UNAUTHORIZED)
     
     (map-delete vault-access { vault-id: vault-id, user: user })
+    ;; Log access revocation in audit trail
+    (unwrap-panic (log-audit-entry vault-id tx-sender "access-revoked" 
+                   (some "access revoked from user")))
     (ok true)
   )
 )
@@ -236,6 +309,8 @@
       })
     )
     
+    ;; Log emergency reveal in audit trail
+    (unwrap-panic (log-audit-entry vault-id tx-sender "emergency-reveal" none))
     (ok true)
   )
 )
@@ -244,6 +319,8 @@
   (begin
     (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
     (var-set contract-paused true)
+    ;; Log contract pause in audit trail
+    (unwrap-panic (log-audit-entry u0 tx-sender "contract-paused" none))
     (ok true)
   )
 )
@@ -252,6 +329,8 @@
   (begin
     (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
     (var-set contract-paused false)
+    ;; Log contract unpause in audit trail
+    (unwrap-panic (log-audit-entry u0 tx-sender "contract-unpaused" none))
     (ok true)
   )
 )
@@ -301,6 +380,9 @@
     )
     
     (var-set next-transfer-id (+ transfer-id u1))
+    ;; Log transfer initiation in audit trail
+    (unwrap-panic (log-audit-entry vault-id tx-sender "transfer-initiated" 
+                   (some "vault transfer initiated")))
     (ok transfer-id)
   )
 )
@@ -337,6 +419,9 @@
       { exists: true }
     )
     
+    ;; Log transfer acceptance in audit trail
+    (unwrap-panic (log-audit-entry vault-id tx-sender "transfer-accepted" 
+                   (some "vault transfer accepted")))
     (ok true)
   )
 )
@@ -439,6 +524,116 @@
   )
 )
 
+;; Core audit logging function
+(define-private (log-audit-entry 
+  (vault-id uint) 
+  (user principal) 
+  (operation (string-ascii 32))
+  (metadata (optional (string-ascii 256)))
+)
+  (let (
+    (audit-id (var-get next-audit-id))
+  )
+    (map-set audit-logs
+      { audit-id: audit-id }
+      {
+        vault-id: vault-id,
+        user: user,
+        operation: operation,
+        timestamp: stacks-block-height,
+        block-height: stacks-block-height,
+        metadata: metadata
+      }
+    )
+    
+    ;; Index by vault
+    (map-set vault-audit-index
+      { vault-id: vault-id, audit-id: audit-id }
+      { exists: true }
+    )
+    
+    ;; Index by user
+    (map-set user-audit-index
+      { user: user, audit-id: audit-id }
+      { exists: true }
+    )
+    
+    ;; Index by operation
+    (map-set operation-audit-index
+      { operation: operation, audit-id: audit-id }
+      { exists: true }
+    )
+    
+    (var-set next-audit-id (+ audit-id u1))
+    (ok audit-id)
+  )
+)
+
+;; Helper functions for audit counting
+(define-private (count-vault-audits (audit-id uint) (data { vault-id: uint, count: uint }))
+  (let (
+    (vault-id (get vault-id data))
+    (count (get count data))
+  )
+    (if (default-to false (get exists (map-get? vault-audit-index { vault-id: vault-id, audit-id: audit-id })))
+      { vault-id: vault-id, count: (+ count u1) }
+      data
+    )
+  )
+)
+
+(define-private (count-user-audits (audit-id uint) (data { user: principal, count: uint }))
+  (let (
+    (user (get user data))
+    (count (get count data))
+  )
+    (if (default-to false (get exists (map-get? user-audit-index { user: user, audit-id: audit-id })))
+      { user: user, count: (+ count u1) }
+      data
+    )
+  )
+)
+
+(define-private (count-operation-audits (audit-id uint) (data { operation: (string-ascii 32), count: uint }))
+  (let (
+    (operation (get operation data))
+    (count (get count data))
+  )
+    (if (default-to false (get exists (map-get? operation-audit-index { operation: operation, audit-id: audit-id })))
+      { operation: operation, count: (+ count u1) }
+      data
+    )
+  )
+)
+
+;; Advanced audit search functions
+(define-read-only (has-vault-audit (vault-id uint) (audit-id uint))
+  (default-to false (get exists (map-get? vault-audit-index { vault-id: vault-id, audit-id: audit-id })))
+)
+
+(define-read-only (has-user-audit (user principal) (audit-id uint))
+  (default-to false (get exists (map-get? user-audit-index { user: user, audit-id: audit-id })))
+)
+
+(define-read-only (has-operation-audit (operation (string-ascii 32)) (audit-id uint))
+  (default-to false (get exists (map-get? operation-audit-index { operation: operation, audit-id: audit-id })))
+)
+
+(define-read-only (get-audit-summary (vault-id uint))
+  (match (get-vault vault-id)
+    vault (some {
+      vault-id: vault-id,
+      creator: (get creator vault),
+      title: (get title vault),
+      total-audits: (get count (get-vault-audit-count vault-id)),
+      created-at: (get created-at vault),
+      revealed: (get revealed vault),
+      has-audits: (> (get count (get-vault-audit-count vault-id)) u0)
+    })
+    none
+  )
+)
+
 (define-read-only (get-user-pending-transfers (user principal))
   (fold check-pending-transfer
     (list u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20)
@@ -483,3 +678,5 @@
     none
   )
 )
+
+

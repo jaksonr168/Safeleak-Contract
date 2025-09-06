@@ -619,6 +619,93 @@
   (default-to false (get exists (map-get? operation-audit-index { operation: operation, audit-id: audit-id })))
 )
 
+;; Enhanced audit trail query functions
+(define-read-only (get-vault-access-history (vault-id uint) (limit uint))
+  (let (
+    (vault (unwrap! (get-vault vault-id) ERR_NOT_FOUND))
+    (is-authorized (or 
+                    (is-eq tx-sender (get creator vault))
+                    (has-vault-access vault-id tx-sender)
+                    (is-eq tx-sender CONTRACT_OWNER)
+                   ))
+  )
+    (asserts! is-authorized ERR_UNAUTHORIZED)
+    (ok (fold collect-vault-audit-entries
+          (list u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20
+                u21 u22 u23 u24 u25 u26 u27 u28 u29 u30 u31 u32 u33 u34 u35 u36 u37 u38 u39 u40
+                u41 u42 u43 u44 u45 u46 u47 u48 u49 u50)
+          { vault-id: vault-id, entries: (list), collected: u0, limit: limit }
+        ))
+  )
+)
+
+(define-read-only (get-user-audit-history (user principal) (limit uint))
+  (let (
+    (is-authorized (or (is-eq tx-sender user) (is-eq tx-sender CONTRACT_OWNER)))
+  )
+    (asserts! is-authorized ERR_UNAUTHORIZED)
+    (ok (fold collect-user-audit-entries
+          (list u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20
+                u21 u22 u23 u24 u25 u26 u27 u28 u29 u30 u31 u32 u33 u34 u35 u36 u37 u38 u39 u40
+                u41 u42 u43 u44 u45 u46 u47 u48 u49 u50)
+          { user: user, entries: (list), collected: u0, limit: limit }
+        ))
+  )
+)
+
+(define-read-only (get-operation-audit-history (operation (string-ascii 32)) (limit uint))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
+    (ok (fold collect-operation-audit-entries
+          (list u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20
+                u21 u22 u23 u24 u25 u26 u27 u28 u29 u30 u31 u32 u33 u34 u35 u36 u37 u38 u39 u40
+                u41 u42 u43 u44 u45 u46 u47 u48 u49 u50)
+          { operation: operation, entries: (list), collected: u0, limit: limit }
+        ))
+  )
+)
+
+;; Get audit statistics for contract analytics
+(define-read-only (get-audit-statistics)
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
+    (ok {
+      total-audits: (- (var-get next-audit-id) u1),
+      vault-creates: (get count (get-operation-audit-count "vault-created")),
+      vault-reveals: (+ (get count (get-operation-audit-count "vault-revealed"))
+                        (get count (get-operation-audit-count "emergency-reveal"))),
+      access-grants: (get count (get-operation-audit-count "access-granted")),
+      access-revokes: (get count (get-operation-audit-count "access-revoked")),
+      transfers-initiated: (get count (get-operation-audit-count "transfer-initiated")),
+      transfers-accepted: (get count (get-operation-audit-count "transfer-accepted"))
+    })
+  )
+)
+
+(define-read-only (get-vault-activity-summary (vault-id uint))
+  (let (
+    (vault (unwrap! (get-vault vault-id) ERR_NOT_FOUND))
+    (is-authorized (or 
+                    (is-eq tx-sender (get creator vault))
+                    (has-vault-access vault-id tx-sender)
+                    (is-eq tx-sender CONTRACT_OWNER)
+                   ))
+  )
+    (asserts! is-authorized ERR_UNAUTHORIZED)
+    (ok {
+      vault-id: vault-id,
+      total-events: (get count (get-vault-audit-count vault-id)),
+      creator: (get creator vault),
+      created-at: (get created-at vault),
+      revealed: (get revealed vault),
+      last-activity: (fold get-latest-vault-activity
+                           (list u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20)
+                           { vault-id: vault-id, latest-block: u0 }
+                     )
+    })
+  )
+)
+
 (define-read-only (get-audit-summary (vault-id uint))
   (match (get-vault vault-id)
     vault (some {
@@ -679,4 +766,98 @@
   )
 )
 
+;; Helper functions for enhanced audit queries
+(define-private (collect-vault-audit-entries 
+  (audit-id uint) 
+  (data { vault-id: uint, entries: (list 20 { audit-id: uint, operation: (string-ascii 32), user: principal, timestamp: uint }), collected: uint, limit: uint })
+)
+  (if (and 
+        (< (get collected data) (get limit data))
+        (has-vault-audit (get vault-id data) audit-id)
+      )
+    (match (get-audit-entry audit-id)
+      audit-entry {
+        vault-id: (get vault-id data),
+        entries: (unwrap-panic (as-max-len? 
+                                (append (get entries data) 
+                                        { audit-id: audit-id, 
+                                          operation: (get operation audit-entry),
+                                          user: (get user audit-entry),
+                                          timestamp: (get timestamp audit-entry) })
+                                u20)),
+        collected: (+ (get collected data) u1),
+        limit: (get limit data)
+      }
+      data
+    )
+    data
+  )
+)
+
+(define-private (collect-user-audit-entries 
+  (audit-id uint) 
+  (data { user: principal, entries: (list 20 { audit-id: uint, operation: (string-ascii 32), vault-id: uint, timestamp: uint }), collected: uint, limit: uint })
+)
+  (if (and 
+        (< (get collected data) (get limit data))
+        (has-user-audit (get user data) audit-id)
+      )
+    (match (get-audit-entry audit-id)
+      audit-entry {
+        user: (get user data),
+        entries: (unwrap-panic (as-max-len? 
+                                (append (get entries data) 
+                                        { audit-id: audit-id, 
+                                          operation: (get operation audit-entry),
+                                          vault-id: (get vault-id audit-entry),
+                                          timestamp: (get timestamp audit-entry) })
+                                u20)),
+        collected: (+ (get collected data) u1),
+        limit: (get limit data)
+      }
+      data
+    )
+    data
+  )
+)
+
+(define-private (collect-operation-audit-entries 
+  (audit-id uint) 
+  (data { operation: (string-ascii 32), entries: (list 20 { audit-id: uint, user: principal, vault-id: uint, timestamp: uint }), collected: uint, limit: uint })
+)
+  (if (and 
+        (< (get collected data) (get limit data))
+        (has-operation-audit (get operation data) audit-id)
+      )
+    (match (get-audit-entry audit-id)
+      audit-entry {
+        operation: (get operation data),
+        entries: (unwrap-panic (as-max-len? 
+                                (append (get entries data) 
+                                        { audit-id: audit-id, 
+                                          user: (get user audit-entry),
+                                          vault-id: (get vault-id audit-entry),
+                                          timestamp: (get timestamp audit-entry) })
+                                u20)),
+        collected: (+ (get collected data) u1),
+        limit: (get limit data)
+      }
+      data
+    )
+    data
+  )
+)
+
+(define-private (get-latest-vault-activity (audit-id uint) (data { vault-id: uint, latest-block: uint }))
+  (if (has-vault-audit (get vault-id data) audit-id)
+    (match (get-audit-entry audit-id)
+      audit-entry (if (> (get timestamp audit-entry) (get latest-block data))
+                    { vault-id: (get vault-id data), latest-block: (get timestamp audit-entry) }
+                    data
+                  )
+      data
+    )
+    data
+  )
+)
 
